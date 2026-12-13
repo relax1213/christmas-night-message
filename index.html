@@ -240,7 +240,7 @@ $("btnSaveNick").onclick=async()=>{
   setNick($("myNick").value); await saveProfile(myNick()); toast("昵称已保存"); refreshNick();
 };
 async function saveProfile(nick){
-  await api("/rest/v1/xmas_profiles?on_conflict=uid",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify([{uid:myUid(),nick:nick||null,address_id:myAddress()}])}).catch(()=>{});
+  await api("/rest/v1/rpc/ensure_profile",{method:"POST",body:{p_uid:myUid(),p_address:myAddress(),p_nick:nick||null}}).catch(()=>{});
 }
 function refreshNick(){ $("myNick").value=myNick(); }
 
