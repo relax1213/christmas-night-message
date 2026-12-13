@@ -97,9 +97,10 @@ label.check{display:flex;gap:8px;align-items:center;font-size:14px;cursor:pointe
     <div class="card">
       <h2>写下圣诞夜的话</h2>
       <div class="row" style="margin-bottom:10px">
-        <input id="toNick" maxlength="20" placeholder="接收人昵称；不填就是公开留言">
+        <input id="toNick" maxlength="20" placeholder="接收人 ID，例如 XM-2K9P4Q；不填就是公开留言">
         <input type="hidden" id="toId">
       </div>
+      <div class="row" style="margin-bottom:10px"><span id="toWho" class="muted"></span></div>
       <div class="row" style="margin-bottom:10px">
         <input id="fromNick" maxlength="20" placeholder="你的昵称（可留空并勾选匿名）">
         <label class="check"><input type="checkbox" id="anon">匿名发送</label>
@@ -120,6 +121,10 @@ label.check{display:flex;gap:8px;align-items:center;font-size:14px;cursor:pointe
     <div class="card">
       <h2>我的专属留言链接</h2>
       <p class="muted">把链接发给朋友，对方打开就能直接给你留言，不需要注册登录。</p>
+      <div class="row" style="margin-top:10px">
+        <span class="pill" id="myAddress">我的 ID：--</span>
+        <button class="btn ghost sm" id="btnCopyId">复制 ID</button>
+      </div>
       <div class="row" style="margin-top:10px">
         <button class="btn gold" id="btnMyLink">生成我的留言链接</button>
         <button class="btn ghost" id="btnCopyLink">复制链接</button>
@@ -174,6 +179,17 @@ function esc(v){ return String(v == null ? "" : v).replace(/[&<>"']/g, c => ({ "
 function myUid(){ let u = localStorage.getItem("xmas_uid"); if(!u){ u = crypto.randomUUID ? crypto.randomUUID() : "u" + Date.now() + Math.random().toString(36).slice(2); localStorage.setItem("xmas_uid", u); } return u; }
 function myNick(){ return clean(localStorage.getItem("xmas_nick") || "", 20); }
 function setNick(v){ localStorage.setItem("xmas_nick", clean(v,20)); }
+function genAddress(){
+  const chars="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let s="XM-";
+  for(let i=0;i<6;i++) s+=chars[Math.floor(Math.random()*chars.length)];
+  return s;
+}
+function myAddress(){
+  let a=clean(localStorage.getItem("xmas_address")||"",20).toUpperCase();
+  if(!a){ a=genAddress(); localStorage.setItem("xmas_address",a); }
+  return a;
+}
 function toast(msg){ const t=$("toast"); t.textContent=msg; t.classList.add("on"); setTimeout(()=>t.classList.remove("on"),1800); }
 function fmt(t){ try{ return new Date(t).toLocaleString(); }catch(e){ return ""; } }
 
@@ -224,8 +240,7 @@ $("btnSaveNick").onclick=async()=>{
   setNick($("myNick").value); await saveProfile(myNick()); toast("昵称已保存"); refreshNick();
 };
 async function saveProfile(nick){
-  if(!nick)return;
-  await api("/rest/v1/xmas_profiles?on_conflict=uid",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify([{uid:myUid(),nick}])}).catch(()=>{});
+  await api("/rest/v1/xmas_profiles?on_conflict=uid",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify([{uid:myUid(),nick:nick||null,address_id:myAddress()}])}).catch(()=>{});
 }
 function refreshNick(){ $("myNick").value=myNick(); }
 
@@ -276,29 +291,30 @@ $("btnImgSearch").onclick=async()=>{
 
 /* ---------- 留言提交 ---------- */
 $("btnSend").onclick=async()=>{
-  const recipient=clean($("toNick").value,20);
+  const recipientAddress=clean($("toNick").value,20).toUpperCase();
   let sender=clean($("fromNick").value,20)||myNick();
   const anon=$("anon").checked;
   const text=clean($("msgText").value,2000);
   if(!text && !state.image){ toast("写点话或加一张图"); return; }
   if(!anon && !sender){ toast("填昵称，或勾选匿名"); return; }
-  if(!recipient && !anon && !sender){ toast("填昵称，或勾选匿名"); return; }
-  let recipientId=clean($("toId").value,80);
-  if(recipient && !recipientId){
-    const prows=await api("/rest/v1/xmas_profiles?select=uid&nick=eq."+encodeURIComponent(recipient)+"&limit=1").catch(()=>[]);
-    recipientId=(prows&&prows[0]&&prows[0].uid)||"";
+  if(!recipientAddress && !anon && !sender){ toast("填昵称，或勾选匿名"); return; }
+  let recipientId="", recipientName="";
+  if(recipientAddress){
+    const prows=await api("/rest/v1/xmas_profiles?select=uid,nick&address_id=eq."+encodeURIComponent(recipientAddress)+"&limit=1").catch(()=>[]);
+    if(!prows || !prows[0]){ toast("接收人 ID 不存在"); return; }
+    recipientId=prows[0].uid; recipientName=prows[0].nick||recipientAddress;
   }
   const btn=$("btnSend"); btn.disabled=true; btn.textContent="铃铛转一转…"; $("bellMask").classList.add("on");
   try{
     await saveProfile(sender).catch(()=>{});
     await api("/rest/v1/xmas_messages",{ method:"POST", headers:{Prefer:"return=minimal"}, body:JSON.stringify([{
-      sender_id:myUid(), sender:anon?"匿名":sender, recipient, recipient_id:recipientId||null, anonymous:anon,
-      text, image:state.image, public:!recipient, likes:0, liked_by:[], read_by:[]
+      sender_id:myUid(), sender:anon?"匿名":sender, recipient:recipientName, recipient_id:recipientId||null, anonymous:anon,
+      text, image:state.image, public:!recipientAddress, likes:0, liked_by:[], read_by:[]
     }])});
-    if(recipient){ toast("私密留言已送到 " + recipient); } else { toast("已发到公共留言板"); }
+    if(recipientAddress){ toast("私密留言已送到 " + recipientName); } else { toast("已发到公共留言板"); }
     $("msgText").value=""; state.image=""; showPreview();
     if(!myNick() && !anon) setNick(sender); refreshNick();
-    if(recipient) switchTab("inbox"); else switchTab("board");
+    if(recipientAddress) switchTab("inbox"); else switchTab("board");
   }catch(e){ toast("发送失败："+e.message); }
   $("bellMask").classList.remove("on");
   btn.disabled=false; btn.textContent="发送留言";
@@ -401,11 +417,12 @@ function renderInbox(){
 
 /* ---------- 专属链接 ---------- */
 function myLink(){
-  const nick=myNick();
-  if(!nick){ toast("先保存你的昵称"); return ""; }
-  return location.origin + location.pathname + "?to=" + encodeURIComponent(nick) + "&uid=" + encodeURIComponent(myUid());
+  return location.origin + location.pathname + "?to=" + encodeURIComponent(myAddress());
 }
-$("btnMyLink").onclick=()=>{ const l=myLink(); if(l) $("linkTip").textContent=l; };
+$("btnMyLink").onclick=async()=>{ await saveProfile(myNick()); const l=myLink(); if(l) $("linkTip").textContent=l; };
+$("btnCopyId").onclick=async()=>{
+  try{ await navigator.clipboard.writeText(myAddress()); toast("ID 已复制"); }catch(e){ toast("ID："+myAddress()); }
+};
 $("btnCopyLink").onclick=async()=>{
   const l=myLink(); if(!l)return;
   try{ await navigator.clipboard.writeText(l); toast("链接已复制"); }catch(e){ $("linkTip").textContent=l; toast("复制失败，可手动复制"); }
@@ -467,11 +484,22 @@ musicBtn.className="btn ghost"; musicBtn.style.position="fixed"; musicBtn.style.
 musicBtn.textContent="🎵 音乐"; musicBtn.onclick=()=>{ state.music=!state.music; if(state.music){ startMusic(); musicBtn.textContent="🔇 关闭音乐"; } else { stopMusic(); musicBtn.textContent="🎵 音乐"; } };
 document.body.appendChild(musicBtn);
 
+async function resolveAddress(addr){
+  const rows=await api("/rest/v1/xmas_profiles?select=uid,nick&address_id=eq."+encodeURIComponent(addr)+"&limit=1").catch(()=>[]);
+  if(rows && rows[0]){
+    $("toId").value=rows[0].uid;
+    $("toWho").textContent=rows[0].nick ? "私信给："+rows[0].nick : "私信给该 ID";
+  }else{
+    $("toWho").textContent="未找到该 ID，可先确认对方 ID";
+  }
+}
+
 /* ---------- 初始化 ---------- */
 refreshNick(); makeBackground();
-const url=new URL(location.href); const to=clean(url.searchParams.get("to"),20);
-if(to){ $("toNick").value=to; $("toNick").disabled=true; state.tab="write"; }
-if(url.searchParams.get("uid")) $("toId").value=clean(url.searchParams.get("uid"),80);
+$("myAddress").textContent="我的 ID："+myAddress();
+saveProfile(myNick());
+const url=new URL(location.href); const to=clean(url.searchParams.get("to"),20).toUpperCase();
+if(to){ $("toNick").value=to; $("toNick").disabled=true; state.tab="write"; resolveAddress(to); }
 if(myNick()) $("fromNick").value=myNick();
 switchTab(state.tab);
 </script>
